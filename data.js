@@ -2,12 +2,16 @@
    심방과 총동원 예배 심방 플랜 — 데이터 정의
    ------------------------------------------------------------
    업무 추가·수정은 이 파일만 편집하면 됩니다.
+   - SHEET_API : 구글 시트 연동 주소 (Apps Script 웹앱 URL)
    - REGIONS : 지역 7개
    - MILESTONES : 상단 D-day 카드 (KST 자동 계산)
    - GOALS : 간트차트 / 대시보드용 상위 목표 7개 + 기간
    - TASKS : 실제 체크리스트 항목 30개
    - DELINQUENCY : 사고처리 관리 안내판 단계 정의
    ============================================================ */
+
+/* 구글 시트 연동 주소 (심방명단 Apps Script 웹앱) */
+const SHEET_API = "https://script.google.com/macros/s/AKfycbxoqUyLaVZslixHhyeufpXhIYiET0Agf1BgSoqGhPIfbc6iw-888aK2ed10fKA7aDVLVw/exec";
 
 /* 기준 기간 (KST) */
 const PLAN_START = "2026-06-13";

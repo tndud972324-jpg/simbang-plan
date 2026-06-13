@@ -109,6 +109,19 @@ button{ font-family:inherit; cursor:pointer; }
 .bigprog .cnt{ font-size:13px; color:var(--ink-2); }
 .bigprog .split{ margin-left:auto; font-size:12px; color:var(--ink-3); }
 
+/* 단계별 진행 (큰 퍼센트 + 막대) */
+.grow{ padding:13px 0; }
+.grow + .grow{ border-top:1px solid var(--line); }
+.grow-top{ display:flex; align-items:center; gap:10px; margin-bottom:9px; }
+.grow-name{ font-size:13.5px; font-weight:500; }
+.grow-cnt{ margin-left:auto; font-size:12px; color:var(--ink-3); font-variant-numeric:tabular-nums; }
+.grow-bot{ display:flex; align-items:center; gap:12px; }
+.grow-pct{ font-size:22px; font-weight:700; letter-spacing:-.02em; width:62px; flex-shrink:0;
+  font-variant-numeric:tabular-nums; color:var(--ink); }
+.grow-pct small{ font-size:12px; font-weight:600; color:var(--ink-3); margin-left:1px; }
+.grow-pct.full{ color:var(--green); }
+.prog-track.lg{ height:9px; }
+
 /* ---------- 단계별/지역별 행 ---------- */
 .row{ display:flex; align-items:center; gap:12px; padding:9px 0; }
 .row + .row{ border-top:1px solid var(--line); }
@@ -194,6 +207,28 @@ button{ font-family:inherit; cursor:pointer; }
   border:1.5px solid var(--line-2); background:var(--card);
   display:flex; align-items:center; justify-content:center; }
 .dcell .dc-box.on{ background:var(--green); border-color:var(--green); }
+
+/* ---------- 심방 명단 ---------- */
+.rname{ display:flex; align-items:center; gap:11px; padding:9px 0; }
+.rname + .rname{ border-top:1px solid var(--line); }
+.rname .cb{ margin-top:0; cursor:pointer; }
+.rn-name{ font-size:13.5px; font-weight:500; min-width:72px; }
+.rname.done .rn-name{ text-decoration:line-through; color:var(--ink-3); }
+.rn-type{ font-size:10.5px; padding:1px 7px; border-radius:99px;
+  background:var(--bg); color:var(--ink-2); border:1px solid var(--line); }
+.rn-date{ font-size:11px; color:var(--green); margin-left:auto; }
+.rn-del{ border:none; background:transparent; color:var(--ink-3); font-size:13px;
+  padding:2px 6px; border-radius:6px; line-height:1; }
+.rn-del:hover{ color:var(--terra); background:var(--terra-bg); }
+.rn-add{ display:flex; gap:6px; margin-top:11px; padding-top:11px; border-top:1px dashed var(--line-2); }
+.rn-input{ flex:1; min-width:0; padding:7px 10px; font-size:13px; font-family:inherit;
+  border:1px solid var(--line-2); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); }
+.rn-input:focus{ outline:none; border-color:var(--green); }
+.rn-sel{ padding:7px 8px; font-size:12.5px; font-family:inherit;
+  border:1px solid var(--line-2); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); }
+.rn-addbtn{ padding:7px 14px; font-size:12.5px; font-weight:600; white-space:nowrap;
+  border:none; border-radius:var(--radius-sm); background:var(--green); color:#fff; }
+.rn-addbtn:disabled{ opacity:.6; }
 
 /* ---------- 사고처리 관리 ---------- */
 .delq-intro{ font-size:13px; color:var(--ink-2); line-height:1.6; margin-bottom:16px; }

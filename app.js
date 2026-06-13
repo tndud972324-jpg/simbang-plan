@@ -77,7 +77,61 @@ const Store = (() => {
 })();
 
 /* ===== 상태 ===== */
-let activeTab = "전체"; // 전체 / 과장 / 서기 / (지역) / 사고처리
+let activeTab = "전체"; // 전체 / 과장 / 서기 / (지역) / 사고처리 / 심방 명단
+
+/* ============================================================
+   SheetAPI — 구글 시트(심방명단) 연동
+   doGet으로 명단 읽고, doPost로 체크/추가/삭제
+============================================================ */
+const SheetAPI = (() => {
+  let roster = [];      // [{row,region,name,type,done,date}]
+  let loaded = false;
+  let loadError = null;
+  let myEmail = null;
+
+  async function fetchRoster(){
+    try{
+      const res = await fetch(SHEET_API, { method:"GET" });
+      const data = await res.json();
+      if(data.ok){ roster = data.rows||[]; myEmail = data.email||null; loaded=true; loadError=null; }
+      else { loadError = data.error||"unknown"; loaded=true; }
+    }catch(err){ loadError = String(err); loaded=true; }
+  }
+  // 쓰기 — CORS 회피 위해 text/plain + no-cors 대신, 일반 fetch 후 결과 무시(낙관적 갱신)
+  async function post(payload){
+    try{
+      await fetch(SHEET_API, {
+        method:"POST",
+        headers:{ "Content-Type":"text/plain;charset=utf-8" },
+        body: JSON.stringify(payload),
+      });
+      return true;
+    }catch(err){ return false; }
+  }
+
+  return {
+    get roster(){ return roster; },
+    get loaded(){ return loaded; },
+    get error(){ return loadError; },
+    get email(){ return myEmail; },
+    reload: fetchRoster,
+    byRegion(rg){ return roster.filter(p=>p.region===rg); },
+    async toggle(row){
+      const p = roster.find(x=>x.row===row);
+      if(p){ p.done=!p.done; p.date = p.done ? "" : ""; } // 날짜는 새로고침 때 시트값으로 갱신
+      await post({action:"toggle", row});
+      await fetchRoster(); // 시트의 실제 날짜 반영
+    },
+    async add(region, name, type){
+      await post({action:"add", region, name, type});
+      await fetchRoster();
+    },
+    async remove(row){
+      await post({action:"delete", row});
+      await fetchRoster();
+    },
+  };
+})();
 
 /* ===== 헬퍼: 진행률 계산 (반복형 제외) ===== */
 function isCountable(t){ return t.type==="once"; } // 진행률 분모엔 일회성만
@@ -115,6 +169,12 @@ function regionProgress(rg){
   const ts=TASKS.filter(t=>t.scope==="region" && isCountable(t));
   const done=ts.filter(t=>Store.isRegion(rg,t.id)).length;
   return {done, total:ts.length};
+}
+
+// 지역 경고: 마감일이 지났는데 미완료인 region 업무가 있으면 true
+function regionOverdue(rg){
+  const ts=TASKS.filter(t=>t.scope==="region" && isCountable(t));
+  return ts.some(t=> daysBetween(TODAY, ymd(t.dueEnd))<0 && !Store.isRegion(rg,t.id));
 }
 
 // 전체 진행률
@@ -157,6 +217,7 @@ function renderSidebar(){
     <div class="sb-sec">지역 팀장</div>
     ${REGIONS.map(r=>navBtn(r,r,{region:true})).join("")}
     <div class="nav-divider"></div>
+    ${navBtn("심방 명단","심방 명단")}
     ${navBtn("사고처리 관리","사고처리 관리")}
   `;
   sb.querySelectorAll(".nav-item").forEach(b=>{
@@ -332,16 +393,21 @@ function viewDashboard(){
   const tp=totalProgress();
   const pct = tp.total? Math.round(tp.done/tp.total*100):0;
 
-  // 단계별
+  // 단계별 — 큰 퍼센트 + 막대바
   const goalRows=GOALS.map(g=>{
     const {done,total}=goalProgress(g.id);
     const st=goalStatus(g);
     const p=total?Math.round(done/total*100):0;
-    return `<div class="row">
-      <span class="nm">${g.name}</span>
-      <span class="badge ${st.cls}">${st.txt}</span>
-      <span class="bar"><span class="prog-track"><span class="prog-fill" style="width:${p}%"></span></span></span>
-      <span class="ct">${done}/${total}</span>
+    return `<div class="grow">
+      <div class="grow-top">
+        <span class="grow-name">${g.name}</span>
+        <span class="badge ${st.cls}">${st.txt}</span>
+        <span class="grow-cnt">${done}/${total}</span>
+      </div>
+      <div class="grow-bot">
+        <span class="grow-pct${p===100?' full':''}">${p}<small>%</small></span>
+        <span class="prog-track lg"><span class="prog-fill" style="width:${p}%"></span></span>
+      </div>
     </div>`;
   }).join("");
 
@@ -350,10 +416,10 @@ function viewDashboard(){
     const {done,total}=regionProgress(rg);
     const p=total?Math.round(done/total*100):0;
     const upd=Store.updatedAt(rg);
-    const low = p<40;
+    const overdue = regionOverdue(rg);
     return `<div class="row">
-      <span class="nm clickable" data-act="goto" data-tab="${rg}">${rg}${low?' <span style="color:var(--terra)">⚠</span>':''}</span>
-      <span class="bar"><span class="prog-track"><span class="prog-fill" style="width:${p}%${low?';background:var(--terra)':''}"></span></span></span>
+      <span class="nm clickable" data-act="goto" data-tab="${rg}">${rg}${overdue?' <span style="color:var(--terra)">⚠</span>':''}</span>
+      <span class="bar"><span class="prog-track"><span class="prog-fill" style="width:${p}%${overdue?';background:var(--terra)':''}"></span></span></span>
       <span class="ct">${done}/${total}</span>
       <span class="upd">${upd?fmtTime(upd):"–"}</span>
     </div>`;
@@ -432,6 +498,66 @@ function viewRegion(rg){
     <div class="footer-note">${rg} 지역 전용 · 여기서 체크한 내용은 ${rg}에만 저장돼요</div>`;
 }
 
+/* ===== 화면: 심방 명단 (시트 연동, 개인별 체크) ===== */
+function viewRoster(){
+  if(!SheetAPI.loaded){
+    SheetAPI.reload().then(renderAll);
+    return `<div class="card"><div class="empty">명단을 불러오는 중...</div></div>`;
+  }
+  if(SheetAPI.error){
+    let msg = SheetAPI.error;
+    if(msg==="NO_LOGIN") msg="구글 로그인이 필요해요. 구글에 로그인된 상태로 다시 열어주세요.";
+    else if(msg==="NOT_ALLOWED") msg=`접근 권한이 없는 계정이에요 (${SheetAPI.email||"이메일 미상"}). 관리자에게 등록을 요청하세요.`;
+    return `<div class="card"><div class="empty" style="color:var(--terra)">⚠ ${msg}</div></div>`;
+  }
+
+  const roster = SheetAPI.roster;
+  const sections = REGIONS.map(rg=>{
+    const people = roster.filter(p=>p.region===rg);
+    const done = people.filter(p=>p.done).length;
+    const rows = people.length ? people.map(p=>`
+      <div class="rname${p.done?" done":""}">
+        <div class="cb${p.done?" on":""}" data-act="roster-toggle" data-row="${p.row}">${p.done?CHECK:""}</div>
+        <span class="rn-name">${p.name}</span>
+        <span class="rn-type">${p.type}</span>
+        <span class="rn-date">${p.done&&p.date?p.date+" 심방":""}</span>
+        <button class="rn-del" data-act="roster-del" data-row="${p.row}" title="삭제">✕</button>
+      </div>`).join("")
+      : `<div class="empty" style="padding:6px 0">아직 명단이 없어요.</div>`;
+    return `<div class="card">
+      <div class="goal-head" style="padding-top:0">
+        <span class="gh-dot"></span>
+        <span class="gh-name">${rg}</span>
+        <span class="gh-ct">${done}/${people.length}</span>
+      </div>
+      ${rows}
+      <div class="rn-add">
+        <input class="rn-input" id="add-name-${rg}" placeholder="이름 추가" />
+        <select class="rn-sel" id="add-type-${rg}">
+          <option value="유동대면">유동대면</option>
+          <option value="장기줌예배자">장기줌예배자</option>
+        </select>
+        <button class="rn-addbtn" data-act="roster-add" data-region="${rg}">추가</button>
+      </div>
+    </div>`;
+  }).join("");
+
+  const total = roster.length, totDone = roster.filter(p=>p.done).length;
+  const pct = total?Math.round(totDone/total*100):0;
+  return `
+    <div class="card">
+      <div class="card-title">전체 심방 진행</div>
+      <div class="bigprog">
+        <span class="pct">${pct}%</span>
+        <span class="cnt">${totDone} / ${total} 명 심방 완료</span>
+        <span class="split">${SheetAPI.email||""}</span>
+      </div>
+      <span class="prog-track"><span class="prog-fill" style="width:${pct}%"></span></span>
+    </div>
+    ${sections}
+    <div class="footer-note">명단·체크는 구글 시트에 실시간 저장 · 모든 기기·팀원에게 공유돼요</div>`;
+}
+
 /* ===== 화면: 사고처리 관리 ===== */
 function viewDelinquency(){
   const stages=DELINQUENCY.stages.map(s=>`
@@ -456,6 +582,7 @@ function pageHead(){
     "과장":{e:"담당", h:"과장", d:"방향·기준 수립, 지시, 보고 취합"},
     "서기":{e:"담당", h:"서기", d:"명단 정리·출결 추출·집계·기록 (과장 업무 지원)"},
     "사고처리 관리":{e:"별도 관리", h:"사고처리 관리", d:"결석 단계별 관리 — 3개월 차기 전 선제 대응"},
+    "심방 명단":{e:"개인별 명단", h:"심방 명단", d:"지역별 명단을 한 명씩 체크 — 구글 시트에 실시간 저장·공유"},
   };
   let info=map[activeTab];
   if(!info && REGIONS.includes(activeTab)){
@@ -473,6 +600,7 @@ function renderMain(){
   let body;
   if(activeTab==="전체") body=viewDashboard();
   else if(activeTab==="과장"||activeTab==="서기") body=viewShared(activeTab);
+  else if(activeTab==="심방 명단") body=viewRoster();
   else if(activeTab==="사고처리 관리") body=viewDelinquency();
   else if(REGIONS.includes(activeTab)) body=viewRegion(activeTab);
   else body=viewDashboard();
@@ -499,6 +627,36 @@ function bindMain(){
   });
   main.querySelectorAll('[data-act="goto"]').forEach(el=>{
     el.addEventListener("click",()=>{ activeTab=el.dataset.tab; renderAll(); window.scrollTo({top:0,behavior:"smooth"}); });
+  });
+  // 심방 명단 — 개인 체크
+  main.querySelectorAll('[data-act="roster-toggle"]').forEach(el=>{
+    el.addEventListener("click", async ()=>{
+      el.classList.toggle("on"); // 즉각 반응
+      await SheetAPI.toggle(Number(el.dataset.row));
+      renderAll();
+    });
+  });
+  // 심방 명단 — 사람 추가
+  main.querySelectorAll('[data-act="roster-add"]').forEach(el=>{
+    el.addEventListener("click", async ()=>{
+      const rg=el.dataset.region;
+      const nameEl=document.getElementById("add-name-"+rg);
+      const typeEl=document.getElementById("add-type-"+rg);
+      const name=(nameEl.value||"").trim();
+      if(!name){ nameEl.focus(); return; }
+      el.textContent="추가 중..."; el.disabled=true;
+      await SheetAPI.add(rg, name, typeEl.value);
+      renderAll();
+    });
+  });
+  // 심방 명단 — 사람 삭제
+  main.querySelectorAll('[data-act="roster-del"]').forEach(el=>{
+    el.addEventListener("click", async (ev)=>{
+      ev.stopPropagation();
+      if(!confirm("이 사람을 명단에서 삭제할까요?")) return;
+      await SheetAPI.remove(Number(el.dataset.row));
+      renderAll();
+    });
   });
 }
 
