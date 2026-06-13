@@ -30,6 +30,11 @@ function fmtTime(ts){
   const hh=String(d.getHours()).padStart(2,"0"), mi=String(d.getMinutes()).padStart(2,"0");
   return `${mm}/${dd} ${hh}:${mi}`;
 }
+// 날짜 input용 오늘(KST) YYYY-MM-DD
+function isoToday(){
+  const t=kstToday();
+  return t.getFullYear()+"-"+String(t.getMonth()+1).padStart(2,"0")+"-"+String(t.getDate()).padStart(2,"0");
+}
 
 /* ============================================================
    Store — 저장 계층 (이 블록만 Firebase로 교체 가능)
@@ -80,28 +85,40 @@ const Store = (() => {
 let activeTab = "전체"; // 전체 / 과장 / 서기 / (지역) / 사고처리 / 심방 명단
 
 /* ============================================================
-   SheetAPI — 구글 시트(심방명단) 연동
-   doGet으로 명단 읽고, doPost로 체크/추가/삭제
+   SheetAPI — 구글 시트(심방명단) 연동 (CORS 우회)
+   읽기: JSONP (script 태그, CORS 안 걸림)
+   쓰기: fetch no-cors + text/plain (응답 못 읽지만 시트엔 기록됨)
 ============================================================ */
 const SheetAPI = (() => {
-  let roster = [];      // [{row,region,name,type,done,date}]
+  let roster = [];      // [{row,region,name,type,done,date,memo}]
   let loaded = false;
   let loadError = null;
   let myEmail = null;
 
-  async function fetchRoster(){
-    try{
-      const res = await fetch(SHEET_API, { method:"GET" });
-      const data = await res.json();
-      if(data.ok){ roster = data.rows||[]; myEmail = data.email||null; loaded=true; loadError=null; }
-      else { loadError = data.error||"unknown"; loaded=true; }
-    }catch(err){ loadError = String(err); loaded=true; }
+  // JSONP 읽기
+  function fetchRoster(){
+    return new Promise((resolve)=>{
+      const cb = "sheetcb_" + Date.now();
+      const cleanup = (s)=>{ try{ delete window[cb]; s.remove(); }catch(_){} };
+      const timer = setTimeout(()=>{ loadError="TIMEOUT"; loaded=true; resolve(); }, 12000);
+      window[cb] = (data)=>{
+        clearTimeout(timer);
+        if(data && data.ok){ roster=data.rows||[]; myEmail=data.email||null; loaded=true; loadError=null; }
+        else { loadError=(data&&data.error)||"unknown"; myEmail=(data&&data.email)||null; loaded=true; }
+        const s=document.getElementById(cb); if(s) cleanup(s);
+        resolve();
+      };
+      const s=document.createElement("script");
+      s.id=cb; s.src=SHEET_API+"?callback="+cb;
+      s.onerror=()=>{ clearTimeout(timer); loadError="LOAD_FAIL"; loaded=true; cleanup(s); resolve(); };
+      document.body.appendChild(s);
+    });
   }
-  // 쓰기 — CORS 회피 위해 text/plain + no-cors 대신, 일반 fetch 후 결과 무시(낙관적 갱신)
+  // no-cors 쓰기 (응답은 못 읽음 → 낙관적 갱신 후 reload)
   async function post(payload){
     try{
       await fetch(SHEET_API, {
-        method:"POST",
+        method:"POST", mode:"no-cors",
         headers:{ "Content-Type":"text/plain;charset=utf-8" },
         body: JSON.stringify(payload),
       });
@@ -116,11 +133,18 @@ const SheetAPI = (() => {
     get email(){ return myEmail; },
     reload: fetchRoster,
     byRegion(rg){ return roster.filter(p=>p.region===rg); },
-    async toggle(row){
-      const p = roster.find(x=>x.row===row);
-      if(p){ p.done=!p.done; p.date = p.done ? "" : ""; } // 날짜는 새로고침 때 시트값으로 갱신
-      await post({action:"toggle", row});
-      await fetchRoster(); // 시트의 실제 날짜 반영
+    async toggle(row, date){
+      await post({action:"toggle", row, date});
+      await fetchRoster();
+    },
+    async setDate(row, date){
+      await post({action:"setdate", row, date});
+      await fetchRoster();
+    },
+    async setMemo(row, memo){
+      await post({action:"memo", row, memo});
+      // 메모는 낙관적 반영(reload 생략 가능하나 일관성 위해 로컬 갱신)
+      const p=roster.find(x=>x.row===row); if(p) p.memo=memo;
     },
     async add(region, name, type){
       await post({action:"add", region, name, type});
@@ -217,7 +241,6 @@ function renderSidebar(){
     <div class="sb-sec">지역 팀장</div>
     ${REGIONS.map(r=>navBtn(r,r,{region:true})).join("")}
     <div class="nav-divider"></div>
-    ${navBtn("심방 명단","심방 명단")}
     ${navBtn("사고처리 관리","사고처리 관리")}
   `;
   sb.querySelectorAll(".nav-item").forEach(b=>{
@@ -480,8 +503,39 @@ function viewDashboard(){
       <div class="card-title">지금 주의할 일</div>
       ${alertHtml}
     </div>
+    ${rosterSummaryCard()}
     <div class="footer-note">전체 현황은 일회성 업무 기준 · 매일/매주 반복 업무는 각 담당 탭에서 체크</div>
   `;
+}
+
+/* 대시보드용 — 심방 명단 지역별 집계 카드 */
+function rosterSummaryCard(){
+  if(!SheetAPI.loaded){
+    SheetAPI.reload().then(renderAll);
+    return `<div class="card"><div class="card-title">심방 명단 진행</div><div class="empty">명단 불러오는 중...</div></div>`;
+  }
+  if(SheetAPI.error){
+    return ""; // 에러면 카드 숨김(지역 탭에서 안내)
+  }
+  const roster=SheetAPI.roster;
+  if(!roster.length){
+    return `<div class="card"><div class="card-title">심방 명단 진행</div><div class="empty">아직 등록된 명단이 없어요. 각 지역 탭 → 명단에서 추가하세요.</div></div>`;
+  }
+  const rows=REGIONS.map(rg=>{
+    const ppl=roster.filter(p=>p.region===rg);
+    const done=ppl.filter(p=>p.done).length;
+    const p=ppl.length?Math.round(done/ppl.length*100):0;
+    return `<div class="row">
+      <span class="nm clickable" data-act="goto-roster" data-tab="${rg}">${rg}</span>
+      <span class="bar"><span class="prog-track"><span class="prog-fill" style="width:${p}%"></span></span></span>
+      <span class="ct">${done}/${ppl.length}</span>
+    </div>`;
+  }).join("");
+  const total=roster.length, totDone=roster.filter(p=>p.done).length;
+  return `<div class="card">
+    <div class="card-title">심방 명단 진행 · 전체 ${totDone}/${total}명</div>
+    ${rows}
+  </div>`;
 }
 
 /* ===== 화면: 과장/서기 (공동 업무 + 간트) ===== */
@@ -491,71 +545,85 @@ function viewShared(role){
     <div class="footer-note">${role} 담당 공동 업무 · 체크하면 모든 기기에 동일하게 반영(예정)</div>`;
 }
 
-/* ===== 화면: 지역 팀장 (체크리스트만, 간트 없음) ===== */
+/* ===== 화면: 지역 팀장 — [업무]/[명단] 서브탭 ===== */
+let regionSub = "업무"; // 업무 / 명단
+
 function viewRegion(rg){
-  const ts=TASKS.filter(t=>t.scope==="region");
-  return `${ddayRow()}${goalSections(ts,rg)}
-    <div class="footer-note">${rg} 지역 전용 · 여기서 체크한 내용은 ${rg}에만 저장돼요</div>`;
+  const sub = `
+    <div class="subtabs">
+      <button class="subtab${regionSub==="업무"?" on":""}" data-act="subtab" data-sub="업무">업무</button>
+      <button class="subtab${regionSub==="명단"?" on":""}" data-act="subtab" data-sub="명단">명단</button>
+    </div>`;
+  let content;
+  if(regionSub==="명단"){
+    content = rosterSection(rg);
+  }else{
+    const ts=TASKS.filter(t=>t.scope==="region");
+    content = goalSections(ts,rg) +
+      `<div class="footer-note">${rg} 지역 전용 · 여기서 체크한 내용은 ${rg}에만 저장돼요</div>`;
+  }
+  return `${ddayRow()}${sub}${content}`;
 }
 
-/* ===== 화면: 심방 명단 (시트 연동, 개인별 체크) ===== */
-function viewRoster(){
+/* 특정 지역의 심방 명단 섹션 (날짜 달력 + 메모 펼치기) */
+let openMemoRow = null; // 현재 펼쳐진 메모 줄
+
+function rosterSection(rg){
   if(!SheetAPI.loaded){
     SheetAPI.reload().then(renderAll);
     return `<div class="card"><div class="empty">명단을 불러오는 중...</div></div>`;
   }
   if(SheetAPI.error){
     let msg = SheetAPI.error;
-    if(msg==="NO_LOGIN") msg="구글 로그인이 필요해요. 구글에 로그인된 상태로 다시 열어주세요.";
-    else if(msg==="NOT_ALLOWED") msg=`접근 권한이 없는 계정이에요 (${SheetAPI.email||"이메일 미상"}). 관리자에게 등록을 요청하세요.`;
-    return `<div class="card"><div class="empty" style="color:var(--terra)">⚠ ${msg}</div></div>`;
+    if(msg==="NO_LOGIN"||msg==="LOAD_FAIL") msg="구글 로그인이 필요해요. 구글 계정으로 로그인된 상태로 사이트를 다시 열어주세요.";
+    else if(msg==="NOT_ALLOWED") msg=`접근 권한이 없는 계정이에요 (${SheetAPI.email||"이메일 미상"}). 관리자(서기)에게 등록을 요청하세요.`;
+    else if(msg==="TIMEOUT") msg="명단 서버 응답이 없어요. 잠시 후 다시 시도해주세요.";
+    return `<div class="card"><div class="empty" style="color:var(--terra)">⚠ ${msg}</div>
+      <div style="text-align:center;margin-top:10px"><button class="rn-addbtn" data-act="roster-retry">다시 시도</button></div></div>`;
   }
 
-  const roster = SheetAPI.roster;
-  const sections = REGIONS.map(rg=>{
-    const people = roster.filter(p=>p.region===rg);
-    const done = people.filter(p=>p.done).length;
-    const rows = people.length ? people.map(p=>`
-      <div class="rname${p.done?" done":""}">
+  const people = SheetAPI.roster.filter(p=>p.region===rg);
+  const done = people.filter(p=>p.done).length;
+  const todayStr = isoToday();
+
+  const rows = people.length ? people.map(p=>{
+    const memoOpen = openMemoRow===p.row;
+    const hasMemo = p.memo && p.memo.trim();
+    const dateVal = p.done ? (p.dateISO||"") : "";
+    return `<div class="rname${p.done?" done":""}">
+      <div class="rn-main">
         <div class="cb${p.done?" on":""}" data-act="roster-toggle" data-row="${p.row}">${p.done?CHECK:""}</div>
         <span class="rn-name">${p.name}</span>
         <span class="rn-type">${p.type}</span>
-        <span class="rn-date">${p.done&&p.date?p.date+" 심방":""}</span>
+        ${p.done
+          ? `<input type="date" class="rn-dateinput" value="${dateVal||todayStr}" data-act="roster-date" data-row="${p.row}">`
+          : `<span class="rn-dateplaceholder">미심방</span>`}
+        <button class="rn-memo${hasMemo?" has":""}" data-act="roster-memo" data-row="${p.row}" title="메모">✎</button>
         <button class="rn-del" data-act="roster-del" data-row="${p.row}" title="삭제">✕</button>
-      </div>`).join("")
-      : `<div class="empty" style="padding:6px 0">아직 명단이 없어요.</div>`;
-    return `<div class="card">
-      <div class="goal-head" style="padding-top:0">
-        <span class="gh-dot"></span>
-        <span class="gh-name">${rg}</span>
-        <span class="gh-ct">${done}/${people.length}</span>
       </div>
-      ${rows}
-      <div class="rn-add">
-        <input class="rn-input" id="add-name-${rg}" placeholder="이름 추가" />
-        <select class="rn-sel" id="add-type-${rg}">
-          <option value="유동대면">유동대면</option>
-          <option value="장기줌예배자">장기줌예배자</option>
-        </select>
-        <button class="rn-addbtn" data-act="roster-add" data-region="${rg}">추가</button>
-      </div>
+      ${memoOpen?`<div class="rn-memobox">
+        <textarea class="rn-memoinput" data-act="roster-memo-input" data-row="${p.row}" placeholder="메모 입력 (다른 곳을 누르면 저장)">${p.memo||""}</textarea>
+      </div>`:""}
     </div>`;
-  }).join("");
+  }).join("") : `<div class="empty" style="padding:8px 0">아직 명단이 없어요. 아래에서 추가하세요.</div>`;
 
-  const total = roster.length, totDone = roster.filter(p=>p.done).length;
-  const pct = total?Math.round(totDone/total*100):0;
-  return `
-    <div class="card">
-      <div class="card-title">전체 심방 진행</div>
-      <div class="bigprog">
-        <span class="pct">${pct}%</span>
-        <span class="cnt">${totDone} / ${total} 명 심방 완료</span>
-        <span class="split">${SheetAPI.email||""}</span>
-      </div>
-      <span class="prog-track"><span class="prog-fill" style="width:${pct}%"></span></span>
+  return `<div class="card">
+    <div class="goal-head" style="padding-top:0">
+      <span class="gh-dot"></span>
+      <span class="gh-name">${rg} 심방 명단</span>
+      <span class="gh-ct">${done}/${people.length} 완료</span>
     </div>
-    ${sections}
-    <div class="footer-note">명단·체크는 구글 시트에 실시간 저장 · 모든 기기·팀원에게 공유돼요</div>`;
+    ${rows}
+    <div class="rn-add">
+      <input class="rn-input" id="add-name-${rg}" placeholder="이름 추가" />
+      <select class="rn-sel" id="add-type-${rg}">
+        <option value="유동대면">유동대면</option>
+        <option value="장기줌예배자">장기줌예배자</option>
+      </select>
+      <button class="rn-addbtn" data-act="roster-add" data-region="${rg}">추가</button>
+    </div>
+    <div class="footer-note">체크·날짜·메모는 구글 시트에 실시간 저장 · 모든 기기·팀원 공유</div>
+  </div>`;
 }
 
 /* ===== 화면: 사고처리 관리 ===== */
@@ -578,11 +646,10 @@ function viewDelinquency(){
 /* ===== 페이지 헤드 ===== */
 function pageHead(){
   const map={
-    "전체":{e:"대시보드", h:"전체 현황", d:"6/21 · 7/26 총동원 예배 — 유동 대면 95명 + 장기 줌예배자 약 300명"},
+    "전체":{e:"대시보드", h:"전체 현황", d:"6/21 · 7/26 총동원 예배 — 유동 대면예배자 + 장기 줌예배자 대면 전환"},
     "과장":{e:"담당", h:"과장", d:"방향·기준 수립, 지시, 보고 취합"},
     "서기":{e:"담당", h:"서기", d:"명단 정리·출결 추출·집계·기록 (과장 업무 지원)"},
     "사고처리 관리":{e:"별도 관리", h:"사고처리 관리", d:"결석 단계별 관리 — 3개월 차기 전 선제 대응"},
-    "심방 명단":{e:"개인별 명단", h:"심방 명단", d:"지역별 명단을 한 명씩 체크 — 구글 시트에 실시간 저장·공유"},
   };
   let info=map[activeTab];
   if(!info && REGIONS.includes(activeTab)){
@@ -600,7 +667,6 @@ function renderMain(){
   let body;
   if(activeTab==="전체") body=viewDashboard();
   else if(activeTab==="과장"||activeTab==="서기") body=viewShared(activeTab);
-  else if(activeTab==="심방 명단") body=viewRoster();
   else if(activeTab==="사고처리 관리") body=viewDelinquency();
   else if(REGIONS.includes(activeTab)) body=viewRegion(activeTab);
   else body=viewDashboard();
@@ -628,12 +694,52 @@ function bindMain(){
   main.querySelectorAll('[data-act="goto"]').forEach(el=>{
     el.addEventListener("click",()=>{ activeTab=el.dataset.tab; renderAll(); window.scrollTo({top:0,behavior:"smooth"}); });
   });
-  // 심방 명단 — 개인 체크
+  // 대시보드 명단 집계 → 해당 지역 명단 서브탭으로
+  main.querySelectorAll('[data-act="goto-roster"]').forEach(el=>{
+    el.addEventListener("click",()=>{ activeTab=el.dataset.tab; regionSub="명단"; renderAll(); window.scrollTo({top:0,behavior:"smooth"}); });
+  });
+  // 지역 서브탭 [업무]/[명단]
+  main.querySelectorAll('[data-act="subtab"]').forEach(el=>{
+    el.addEventListener("click",()=>{ regionSub=el.dataset.sub; renderMain(); });
+  });
+  // 명단 새로고침 재시도
+  main.querySelectorAll('[data-act="roster-retry"]').forEach(el=>{
+    el.addEventListener("click", async ()=>{ await SheetAPI.reload(); renderAll(); });
+  });
+  // 심방 명단 — 개인 체크 (체크 시 오늘 날짜로)
   main.querySelectorAll('[data-act="roster-toggle"]').forEach(el=>{
     el.addEventListener("click", async ()=>{
-      el.classList.toggle("on"); // 즉각 반응
-      await SheetAPI.toggle(Number(el.dataset.row));
+      const row=Number(el.dataset.row);
+      const p=SheetAPI.roster.find(x=>x.row===row);
+      const newDate = (p && p.done) ? "" : isoToday(); // 체크 시 오늘
+      await SheetAPI.toggle(row, newDate);
       renderAll();
+    });
+  });
+  // 심방 명단 — 날짜 변경
+  main.querySelectorAll('[data-act="roster-date"]').forEach(el=>{
+    el.addEventListener("change", async ()=>{
+      await SheetAPI.setDate(Number(el.dataset.row), el.value);
+      renderAll();
+    });
+    el.addEventListener("click", e=>e.stopPropagation());
+  });
+  // 심방 명단 — 메모 펼치기
+  main.querySelectorAll('[data-act="roster-memo"]').forEach(el=>{
+    el.addEventListener("click",(ev)=>{
+      ev.stopPropagation();
+      const row=Number(el.dataset.row);
+      openMemoRow = (openMemoRow===row) ? null : row;
+      renderMain();
+      // 펼친 직후 입력칸 포커스
+      const ta=document.querySelector('.rn-memoinput[data-row="'+row+'"]');
+      if(ta) ta.focus();
+    });
+  });
+  // 심방 명단 — 메모 입력(포커스 빠지면 저장)
+  main.querySelectorAll('[data-act="roster-memo-input"]').forEach(el=>{
+    el.addEventListener("blur", async ()=>{
+      await SheetAPI.setMemo(Number(el.dataset.row), el.value);
     });
   });
   // 심방 명단 — 사람 추가

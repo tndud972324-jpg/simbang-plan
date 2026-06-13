@@ -208,19 +208,38 @@ button{ font-family:inherit; cursor:pointer; }
   display:flex; align-items:center; justify-content:center; }
 .dcell .dc-box.on{ background:var(--green); border-color:var(--green); }
 
+/* ---------- 지역 서브탭 ---------- */
+.subtabs{ display:inline-flex; gap:3px; background:var(--bg); border:1px solid var(--line);
+  border-radius:99px; padding:3px; margin-bottom:16px; }
+.subtab{ padding:6px 20px; font-size:13px; font-weight:500; border:none; background:transparent;
+  color:var(--ink-2); border-radius:99px; }
+.subtab.on{ background:var(--card); color:var(--green); font-weight:600;
+  box-shadow:0 1px 2px rgba(0,0,0,.06); }
+
 /* ---------- 심방 명단 ---------- */
-.rname{ display:flex; align-items:center; gap:11px; padding:9px 0; }
+.rname{ padding:9px 0; }
 .rname + .rname{ border-top:1px solid var(--line); }
-.rname .cb{ margin-top:0; cursor:pointer; }
-.rn-name{ font-size:13.5px; font-weight:500; min-width:72px; }
+.rn-main{ display:flex; align-items:center; gap:10px; }
+.rname .cb{ margin-top:0; cursor:pointer; flex-shrink:0; }
+.rn-name{ font-size:13.5px; font-weight:500; min-width:64px; }
 .rname.done .rn-name{ text-decoration:line-through; color:var(--ink-3); }
 .rn-type{ font-size:10.5px; padding:1px 7px; border-radius:99px;
-  background:var(--bg); color:var(--ink-2); border:1px solid var(--line); }
-.rn-date{ font-size:11px; color:var(--green); margin-left:auto; }
+  background:var(--bg); color:var(--ink-2); border:1px solid var(--line); white-space:nowrap; }
+.rn-dateinput{ font-size:11.5px; font-family:inherit; padding:3px 6px; margin-left:auto;
+  border:1px solid var(--line-2); border-radius:6px; background:var(--card); color:var(--green); }
+.rn-dateplaceholder{ font-size:11px; color:var(--ink-3); margin-left:auto; }
+.rn-memo{ border:1px solid var(--line); background:var(--card); color:var(--ink-3);
+  font-size:12px; width:26px; height:26px; border-radius:6px; flex-shrink:0; }
+.rn-memo.has{ color:var(--green); border-color:var(--green); background:var(--green-bg); }
 .rn-del{ border:none; background:transparent; color:var(--ink-3); font-size:13px;
-  padding:2px 6px; border-radius:6px; line-height:1; }
+  width:26px; height:26px; border-radius:6px; flex-shrink:0; }
 .rn-del:hover{ color:var(--terra); background:var(--terra-bg); }
-.rn-add{ display:flex; gap:6px; margin-top:11px; padding-top:11px; border-top:1px dashed var(--line-2); }
+.rn-memobox{ padding:8px 0 2px 30px; }
+.rn-memoinput{ width:100%; min-height:52px; padding:8px 10px; font-size:12.5px; font-family:inherit;
+  border:1px solid var(--line-2); border-radius:var(--radius-sm); background:var(--bg); color:var(--ink);
+  resize:vertical; line-height:1.5; }
+.rn-memoinput:focus{ outline:none; border-color:var(--green); background:var(--card); }
+.rn-add{ display:flex; gap:6px; margin-top:12px; padding-top:12px; border-top:1px dashed var(--line-2); }
 .rn-input{ flex:1; min-width:0; padding:7px 10px; font-size:13px; font-family:inherit;
   border:1px solid var(--line-2); border-radius:var(--radius-sm); background:var(--card); color:var(--ink); }
 .rn-input:focus{ outline:none; border-color:var(--green); }
