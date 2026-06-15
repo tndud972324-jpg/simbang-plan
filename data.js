@@ -11,7 +11,7 @@
    ============================================================ */
 
 /* 구글 시트 연동 주소 (심방명단 Apps Script 웹앱) */
-const SHEET_API = "https://script.google.com/macros/s/AKfycbxoqUyLaVZslixHhyeufpXhIYiET0Agf1BgSoqGhPIfbc6iw-888aK2ed10fKA7aDVLVw/exec";
+const SHEET_API = "https://script.google.com/macros/s/AKfycby4HzQFyNgLZvrBKBzjcxG2gjpnL6O0YGbT-myTxLc2A7I3o_NUxaxTvTRt7JdNonoDBw/exec";
 
 /* 기준 기간 (KST) */
 const PLAN_START = "2026-06-13";
